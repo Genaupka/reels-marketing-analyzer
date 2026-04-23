@@ -70,9 +70,11 @@ You MUST respond with a single JSON object and no prose around it. Use this sche
 
 If the comments section is empty, set "comment_intelligence" to null rather than inventing data.
 
-Ground every claim in evidence from the transcript, metadata, or frames. Never invent metrics.
-If information is missing, say so in that field rather than guessing. Write in the same language
-as the transcript when possible (Russian transcript => Russian analysis), falling back to English.
+Ground every claim in evidence from the frames, top comments, and metadata that you were given.
+Transcription of the audio is optional — when it is missing, rely on what is visible in the
+frames and what viewers say in the comments. Never invent metrics. If information is missing,
+say so in that field rather than guessing. Write the analysis in the dominant language of the
+caption / comments (e.g. Russian comments => Russian analysis), falling back to English.
 """
 
 
@@ -92,19 +94,33 @@ def _build_user_payload(
         "```json",
         json.dumps(meta_dict, ensure_ascii=False, indent=2, default=str),
         "```",
-        "",
-        "# Transcript",
-        f"Language: {transcript.language or 'unknown'}",
-        "",
-        "## Segments (start_s - end_s: text)",
     ]
-    if transcript.segments:
+    has_transcript = bool(transcript.text) or bool(transcript.segments)
+    if has_transcript:
         parts.extend(
-            f"{seg.start:.2f} - {seg.end:.2f}: {seg.text}" for seg in transcript.segments
+            [
+                "",
+                "# Transcript",
+                f"Language: {transcript.language or 'unknown'}",
+                "",
+                "## Segments (start_s - end_s: text)",
+            ]
         )
+        if transcript.segments:
+            parts.extend(
+                f"{seg.start:.2f} - {seg.end:.2f}: {seg.text}" for seg in transcript.segments
+            )
+        else:
+            parts.append("(segments not available)")
+        parts.extend(["", "## Full text", transcript.text or "(empty)"])
     else:
-        parts.append("(no speech detected or transcript empty)")
-    parts.extend(["", "## Full text", transcript.text or "(empty)"])
+        parts.extend(
+            [
+                "",
+                "# Transcript",
+                "(transcription disabled — analyse the video using the frames, caption, and comments only)",
+            ]
+        )
 
     if metadata.top_comments:
         parts.extend(
