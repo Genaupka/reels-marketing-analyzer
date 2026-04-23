@@ -25,6 +25,7 @@ dev = ["ruff>=0.6.0", "pytest>=8.0.0"]
 
 [project.scripts]
 analyze-reel = "reels_analyzer.cli:main"
+fb-comments = "reels_analyzer.fb_comments:main"
 
 [build-system]
 requires = ["setuptools>=68"]

@@ -1,8 +1,11 @@
 # reels-marketing-analyzer
 
-CLI-инструмент для **маркетингового разбора Facebook Reels** (+ Instagram Reels, TikTok и YouTube Shorts — код общий): скачивает видео, собирает метаданные и топ-комменты, прогоняет всё через GPT-4o / Claude и выдаёт детальный отчёт — хуки, механика удержания, стратегия, воспроизводимая формула, идеи улучшений, comment intelligence.
+Два CLI-инструмента в одном пакете:
 
-Транскрибация есть в коде как отдельный модуль, но **по умолчанию выключена** — включается флагом `--with-transcription` или вызовом `reels_analyzer.transcriber.transcribe(...)` из кода, если нужно встроить в существующий пайплайн.
+1. **`fb-comments`** — лёгкая команда для коллеги. Берёт URL Facebook Reel → дергает Apify → сохраняет `comments.json` с `comment_count` и топ-20 комментов. Никакого GPT/Whisper/кадров. Поддерживает batch. **Это основной тул, который уйдёт коллеге в комбайн.**
+2. **`analyze-reel`** — полный маркетинговый разбор (хуки, удержание, стратегия, формула, alternative hooks, comment intelligence) через GPT-4o или Claude. Опциональная транскрибация, ffmpeg-кадры, Apify. Остаётся в репе как самостоятельный тул.
+
+Транскрибация лежит отдельным модулем (`reels_analyzer.transcriber`) — можно импортировать и использовать снаружи, в CLI по умолчанию выключена (`--with-transcription` включает).
 
 ## Что он делает (default: FB Reels, без транскрибации)
 
@@ -62,7 +65,74 @@ cp .env.example .env
 | `APIFY_FACEBOOK_COMMENT_ACTOR` | Актор для топ-комментов FB | `apify/facebook-comments-scraper` |
 | `TOP_COMMENTS_LIMIT` | Сколько комментов тянуть | `20` |
 
-## Использование
+## Использование `fb-comments` (минимальный тул для коллеги)
+
+Задача коллеги: подложить к своему существующему анализу рилса кол-во комментов и топ-20 комментариев. Больше ничего от нашей стороны ему не нужно.
+
+**Требуется:** только `APIFY_TOKEN`. GPT/Anthropic ключи не нужны.
+
+### Один URL
+
+```bash
+fb-comments "https://www.facebook.com/reel/<id>/"
+```
+
+Создаст `output/facebook/<slug>/comments.json`:
+
+```json
+{
+  "source_url": "https://www.facebook.com/reel/<id>/",
+  "comment_count": 1234,
+  "top_comments": [
+    {"author": "jane_doe", "text": "Where can I buy?", "like_count": 42,
+     "reply_count": 5, "posted_at": "2025-04-12T10:03:00Z"},
+    "... до 20 записей, отсортированы по like_count desc ..."
+  ]
+}
+```
+
+### Batch — файл со ссылками
+
+```bash
+# urls.txt
+# https://www.facebook.com/reel/1/
+# https://www.facebook.com/reel/2/
+# ... строки, начинающиеся с # игнорируются
+
+fb-comments --batch urls.txt
+```
+
+На каждый URL создаётся свой `comments.json` и дополнительно `output/batch_summary.csv` со сплющенной таблицей `url, comment_count, top_1_author, top_1_likes, top_1_text, top_2_...`.
+
+Ключевые флаги:
+- `--limit 50` — больше/меньше комментов (по умолчанию 20).
+- `--output-dir path/` — кастомная папка выдачи.
+- `--no-csv` — не писать сводный CSV в batch.
+- `--env-file .env` — нестандартный путь к .env.
+
+### Стоимость `fb-comments`
+
+- Один Reel ≈ **$0.005** Apify (FB video scraper $0.003 для `comment_count` + FB comments scraper $0.002).
+- 180 рилсов ≈ **~$1**. Free plan Apify ($5/мес) покрывает ~900 рилсов в месяц.
+- OpenAI/Anthropic API **не задействованы**.
+
+### Python API (для встраивания в комбайн коллеги)
+
+```python
+from reels_analyzer.config import load_config
+from reels_analyzer.fb_comments import fetch_fb_comments
+
+config = load_config()  # читает APIFY_TOKEN из окружения/.env
+payload = fetch_fb_comments("https://www.facebook.com/reel/<id>/", config, limit=20)
+
+# payload.comment_count: int | None
+# payload.top_comments: list[Comment]  (Pydantic модель с text/author/like_count/...)
+data = payload.to_dict()  # то же самое, что пишет comments.json
+```
+
+---
+
+## Использование `analyze-reel` (полный разбор)
 
 **Основной сценарий — FB Reel через Apify с комментами:**
 
