@@ -51,7 +51,13 @@ console = Console()
     default=None,
     help="Override LLM model (e.g. gpt-4o-mini for ~15x cheaper analysis; claude-3-5-haiku-latest).",
 )
-@click.option("--skip-transcription", is_flag=True, default=False)
+@click.option(
+    "--with-transcription/--no-transcription",
+    "with_transcription",
+    default=False,
+    show_default=True,
+    help="Transcribe the audio track before analysis (off by default — costs Whisper time/$).",
+)
 @click.option("--skip-frames", is_flag=True, default=False)
 @click.option("--max-frames", type=int, default=8, show_default=True)
 def main(
@@ -62,7 +68,7 @@ def main(
     provider: str | None,
     transcribe_backend: str | None,
     model: str | None,
-    skip_transcription: bool,
+    with_transcription: bool,
     skip_frames: bool,
     max_frames: int,
 ) -> None:
@@ -90,7 +96,7 @@ def main(
             url,
             config,
             prefer_apify=use_apify,
-            skip_transcription=skip_transcription,
+            skip_transcription=not with_transcription,
             skip_frames=skip_frames,
             max_frames=max_frames,
         )

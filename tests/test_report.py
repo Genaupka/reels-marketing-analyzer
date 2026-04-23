@@ -109,3 +109,24 @@ def test_render_markdown_without_comments_states_so():
     assert "not enough comments to analyse" in md
     assert "## Top comments (evidence)" not in md
     assert "## Facebook reactions breakdown" not in md
+
+
+def test_render_markdown_omits_transcript_section_when_empty():
+    metadata = ReelMetadata(platform="facebook", source_url="https://www.facebook.com/reel/X/")
+    transcript = Transcript(text="", segments=[])
+    analysis = _minimal_analysis()
+    md = render_markdown(metadata, transcript, [], analysis)
+    assert "## Transcript" not in md
+
+
+def test_render_markdown_includes_transcript_section_when_present():
+    metadata = ReelMetadata(platform="facebook", source_url="https://www.facebook.com/reel/X/")
+    transcript = Transcript(
+        language="en",
+        text="hello",
+        segments=[TranscriptSegment(start=0.0, end=0.5, text="hello")],
+    )
+    analysis = _minimal_analysis()
+    md = render_markdown(metadata, transcript, [], analysis)
+    assert "## Transcript" in md
+    assert "hello" in md
