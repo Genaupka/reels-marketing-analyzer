@@ -38,6 +38,13 @@ from .downloader import (
 )
 from .models import Comment
 
+# We scrape this many comments upstream, then slice to the user's requested ``limit``
+# so the top-N is actually the top by likes (and so ``comment_count`` is meaningful for
+# reels with a few hundred comments). If a reel has more comments than this cap the
+# ``comment_count`` is effectively "at least N" — users can bump ``--limit`` to raise it.
+_UPSTREAM_FETCH_CAP = 200
+_UPSTREAM_FETCH_MULTIPLIER = 10
+
 
 @dataclass
 class CommentPayload:
@@ -58,41 +65,18 @@ class CommentPayload:
 # ---------- Fetching -----------------------------------------------------
 
 
-def _fetch_comment_count(url: str, config: Config) -> int | None:
-    """Call the FB video scraper just to learn ``commentsCount``.
-
-    Returns None if the actor fails or the field is missing. We do NOT raise —
-    the top-comment scraper is the main source of truth and will still work.
-    """
-    if not config.has_apify:
-        return None
-    try:
-        items = _apify_run_actor(
-            config,
-            config.apify_facebook_actor,
-            {"startUrls": [{"url": url}], "maxVideos": 1},
-            timeout_s=240,
-        )
-    except Exception:
-        return None
-    if not items or not isinstance(items[0], dict):
-        return None
-    item = items[0]
-    for key in ("commentsCount", "commentCount", "comments_count"):
-        value = item.get(key)
-        if isinstance(value, (int, float)):
-            return int(value)
-    return None
-
-
-def _fetch_top_comments(url: str, config: Config, limit: int) -> list[Comment]:
-    """Call the FB comment scraper and return up to ``limit`` top comments sorted by likes."""
+def _fetch_all_comments(url: str, config: Config, fetch_limit: int) -> list[Comment]:
+    """Call the FB comment scraper once and return all parsed comments (unsorted)."""
     if not config.has_apify:
         return []
     items = _apify_run_actor(
         config,
         config.apify_facebook_comment_actor,
-        {"startUrls": [{"url": url}], "resultsLimit": limit, "maxComments": limit},
+        {
+            "startUrls": [{"url": url}],
+            "resultsLimit": fetch_limit,
+            "maxComments": fetch_limit,
+        },
         timeout_s=240,
     )
     parsed: list[Comment] = []
@@ -102,25 +86,30 @@ def _fetch_top_comments(url: str, config: Config, limit: int) -> list[Comment]:
         comment = _comment_from_item(row)
         if comment:
             parsed.append(comment)
-    parsed.sort(key=lambda c: c.like_count or 0, reverse=True)
-    return parsed[:limit]
+    return parsed
 
 
 def fetch_fb_comments(url: str, config: Config, limit: int = 20) -> CommentPayload:
-    """Return ``CommentPayload`` for a single Facebook Reel URL."""
+    """Return ``CommentPayload`` for a single Facebook Reel URL.
+
+    Sets ``comment_count`` to the number of comments the Apify actor returned on a
+    single run. For reels under the internal ``fetch_cap`` this equals the true
+    count; for larger reels raise ``limit`` to scan more.
+    """
     if detect_platform(url) != "facebook":
         raise DownloadError(f"fb-comments only supports Facebook URLs, got: {url}")
     if not config.has_apify:
         raise DownloadError(
             "APIFY_TOKEN is not set; fb-comments requires Apify to fetch comments."
         )
-
-    comment_count = _fetch_comment_count(url, config)
-    top = _fetch_top_comments(url, config, limit)
-    # If the comment scraper also tells us the count explicitly, prefer that.
-    if comment_count is None and top:
-        comment_count = len(top)
-    return CommentPayload(source_url=url, comment_count=comment_count, top_comments=top)
+    fetch_limit = max(limit, min(_UPSTREAM_FETCH_CAP, limit * _UPSTREAM_FETCH_MULTIPLIER))
+    all_comments = _fetch_all_comments(url, config, fetch_limit)
+    all_comments.sort(key=lambda c: c.like_count or 0, reverse=True)
+    return CommentPayload(
+        source_url=url,
+        comment_count=len(all_comments) or None,
+        top_comments=all_comments[:limit],
+    )
 
 
 # ---------- Output helpers ----------------------------------------------

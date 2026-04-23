@@ -53,43 +53,67 @@ def test_fetch_fb_comments_requires_apify_token(tmp_path):
 
 
 def test_fetch_fb_comments_returns_sorted_top_n(tmp_path, monkeypatch):
-    """End-to-end stub: fake Apify actor returns raw comments; we should get them sorted + capped."""
+    """End-to-end stub: fake Apify returns raw comments; we get them sorted + capped to limit."""
     config = _make_config(tmp_path)
-    raw_post = [{"commentsCount": 150}]
     raw_comments = [
-        {"text": "cheap one", "ownerUsername": "a", "likesCount": 1},
-        {"text": "best one", "ownerUsername": "b", "likesCount": 100},
-        {"text": "middle one", "ownerUsername": "c", "likesCount": 25},
+        {"text": "cheap one", "profileName": "a", "likesCount": "1"},
+        {"text": "best one", "profileName": "b", "likesCount": "100"},
+        {"text": "middle one", "profileName": "c", "likesCount": 25},
     ]
 
     def fake_apify_run_actor(config_, actor_id, run_input, timeout_s=300):
-        if "comments" in actor_id:
-            return raw_comments
-        return raw_post
+        return raw_comments
 
     monkeypatch.setattr("reels_analyzer.fb_comments._apify_run_actor", fake_apify_run_actor)
 
     payload = fetch_fb_comments("https://www.facebook.com/reel/X/", config, limit=2)
-    assert payload.comment_count == 150
+    # comment_count reflects how many items the scraper returned in total.
+    assert payload.comment_count == 3
     assert [c.text for c in payload.top_comments] == ["best one", "middle one"]
+    # Verify the string likesCount was parsed to int.
+    assert payload.top_comments[0].like_count == 100
 
 
-def test_fetch_fb_comments_falls_back_to_len_when_count_missing(tmp_path, monkeypatch):
+def test_fetch_fb_comments_sets_count_to_len(tmp_path, monkeypatch):
     config = _make_config(tmp_path)
     raw_comments = [
-        {"text": "hi", "ownerUsername": "a", "likesCount": 3},
-        {"text": "ho", "ownerUsername": "b", "likesCount": 1},
+        {"text": "hi", "profileName": "a", "likesCount": 3},
+        {"text": "ho", "profileName": "b", "likesCount": 1},
     ]
 
     def fake_apify_run_actor(config_, actor_id, run_input, timeout_s=300):
-        if "comments" in actor_id:
-            return raw_comments
-        return [{}]  # post item without commentsCount
+        return raw_comments
 
     monkeypatch.setattr("reels_analyzer.fb_comments._apify_run_actor", fake_apify_run_actor)
     payload = fetch_fb_comments("https://www.facebook.com/reel/X/", config, limit=10)
-    assert payload.comment_count == 2  # fallback
+    assert payload.comment_count == 2
     assert len(payload.top_comments) == 2
+
+
+def test_fetch_fb_comments_parses_apify_comment_scraper_native_fields(tmp_path, monkeypatch):
+    """The real apify/facebook-comments-scraper uses profileName/likesCount(str)/date."""
+    config = _make_config(tmp_path)
+    raw_comments = [
+        {
+            "text": "Great recipe!",
+            "profileName": "Jane Doe",
+            "likesCount": "538",      # actor returns string
+            "commentsCount": 34,       # per-comment reply count
+            "date": "2026-03-29T00:15:22.000Z",
+        }
+    ]
+
+    def fake_apify_run_actor(config_, actor_id, run_input, timeout_s=300):
+        return raw_comments
+
+    monkeypatch.setattr("reels_analyzer.fb_comments._apify_run_actor", fake_apify_run_actor)
+    payload = fetch_fb_comments("https://www.facebook.com/reel/X/", config, limit=20)
+    assert len(payload.top_comments) == 1
+    c = payload.top_comments[0]
+    assert c.author == "Jane Doe"
+    assert c.like_count == 538
+    assert c.reply_count == 34
+    assert c.posted_at == "2026-03-29T00:15:22.000Z"
 
 
 def test_write_json_payload_has_expected_shape(tmp_path):
@@ -159,14 +183,13 @@ def test_cli_rejects_both_url_and_batch(tmp_path):
 
 
 def test_cli_single_url_writes_json(tmp_path, monkeypatch):
-    raw_post = [{"commentsCount": 7}]
     raw_comments = [
-        {"text": "nice", "ownerUsername": "a", "likesCount": 5},
-        {"text": "cool", "ownerUsername": "b", "likesCount": 2},
+        {"text": "nice", "profileName": "a", "likesCount": 5},
+        {"text": "cool", "profileName": "b", "likesCount": 2},
     ]
 
     def fake_apify_run_actor(config_, actor_id, run_input, timeout_s=300):
-        return raw_comments if "comments" in actor_id else raw_post
+        return raw_comments
 
     monkeypatch.setattr("reels_analyzer.fb_comments._apify_run_actor", fake_apify_run_actor)
     monkeypatch.setenv("APIFY_TOKEN", "test-token")
@@ -186,9 +209,10 @@ def test_cli_single_url_writes_json(tmp_path, monkeypatch):
     produced = list(tmp_path.rglob("comments.json"))
     assert len(produced) == 1
     data = json.loads(produced[0].read_text(encoding="utf-8"))
-    assert data["comment_count"] == 7
+    assert data["comment_count"] == 2
     assert len(data["top_comments"]) == 2
     assert data["top_comments"][0]["text"] == "nice"
+    assert data["top_comments"][0]["author"] == "a"
 
 
 def test_cli_batch_writes_jsons_and_csv(tmp_path, monkeypatch):

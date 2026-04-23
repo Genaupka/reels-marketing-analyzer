@@ -198,29 +198,62 @@ def _reactions_from_item(item: dict) -> ReactionBreakdown | None:
     return ReactionBreakdown(**parsed)
 
 
+def _coerce_int(value: object) -> int | None:
+    """Parse an int from int/float/str (Apify's FB comment scraper returns ``likesCount`` as str)."""
+    if isinstance(value, bool):  # bool is a subclass of int — explicitly exclude
+        return None
+    if isinstance(value, (int, float)):
+        return int(value)
+    if isinstance(value, str):
+        s = value.strip().replace(",", "")
+        if not s:
+            return None
+        # Handle "1.2K" / "2M" shorthand occasionally returned by scrapers.
+        multipliers = {"k": 1_000, "m": 1_000_000, "b": 1_000_000_000}
+        suffix = s[-1].lower() if s and s[-1].lower() in multipliers else None
+        if suffix:
+            try:
+                return int(float(s[:-1]) * multipliers[suffix])
+            except ValueError:
+                return None
+        try:
+            return int(float(s))
+        except ValueError:
+            return None
+    return None
+
+
 def _comment_from_item(raw: dict) -> Comment | None:
     text = raw.get("text") or raw.get("content") or raw.get("commentText")
     if not text:
         return None
     author = (
-        raw.get("author")
+        raw.get("profileName")  # apify/facebook-comments-scraper
+        or raw.get("author")
         or raw.get("ownerUsername")
         or (raw.get("owner") or {}).get("username")
         or (raw.get("user") or {}).get("name")
     )
-    like_count = (
+    like_count = _coerce_int(
         raw.get("likesCount")
         or raw.get("likes")
         or raw.get("likeCount")
         or (raw.get("feedback") or {}).get("reactionCount")
     )
-    reply_count = raw.get("repliesCount") or raw.get("replyCount") or raw.get("commentsCount")
-    posted_at = raw.get("timestamp") or raw.get("time") or raw.get("publishedAt")
+    reply_count = _coerce_int(
+        raw.get("repliesCount") or raw.get("replyCount") or raw.get("commentsCount")
+    )
+    posted_at = (
+        raw.get("date")  # apify/facebook-comments-scraper
+        or raw.get("timestamp")
+        or raw.get("time")
+        or raw.get("publishedAt")
+    )
     return Comment(
         author=str(author) if author else None,
         text=str(text).strip(),
-        like_count=int(like_count) if isinstance(like_count, (int, float)) else None,
-        reply_count=int(reply_count) if isinstance(reply_count, (int, float)) else None,
+        like_count=like_count,
+        reply_count=reply_count,
         posted_at=str(posted_at) if posted_at else None,
     )
 
