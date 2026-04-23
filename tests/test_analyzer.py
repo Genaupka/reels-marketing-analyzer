@@ -34,3 +34,14 @@ def test_coerce_report_fills_defaults():
     assert report.alternative_hooks == []
     assert report.risks == []
     assert report.hook == {}
+    assert report.comment_intelligence is None
+
+
+def test_coerce_report_keeps_comment_intelligence():
+    report = _coerce_report(
+        {
+            "summary": "ok",
+            "comment_intelligence": {"sentiment": "positive", "audience_voice": "buyers"},
+        }
+    )
+    assert report.comment_intelligence == {"sentiment": "positive", "audience_voice": "buyers"}

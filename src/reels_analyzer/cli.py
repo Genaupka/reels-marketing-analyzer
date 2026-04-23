@@ -45,6 +45,12 @@ console = Console()
     default=None,
     help="Override transcription backend for this run.",
 )
+@click.option(
+    "--model",
+    type=str,
+    default=None,
+    help="Override LLM model (e.g. gpt-4o-mini for ~15x cheaper analysis; claude-3-5-haiku-latest).",
+)
 @click.option("--skip-transcription", is_flag=True, default=False)
 @click.option("--skip-frames", is_flag=True, default=False)
 @click.option("--max-frames", type=int, default=8, show_default=True)
@@ -55,6 +61,7 @@ def main(
     use_apify: bool,
     provider: str | None,
     transcribe_backend: str | None,
+    model: str | None,
     skip_transcription: bool,
     skip_frames: bool,
     max_frames: int,
@@ -66,6 +73,13 @@ def main(
         os.environ["LLM_PROVIDER"] = provider
     if transcribe_backend:
         os.environ["TRANSCRIBE_BACKEND"] = transcribe_backend
+    if model:
+        # Apply to whichever provider will be used this run.
+        resolved_provider = provider or os.environ.get("LLM_PROVIDER", "openai").lower()
+        if resolved_provider == "anthropic":
+            os.environ["ANTHROPIC_MODEL"] = model
+        else:
+            os.environ["OPENAI_MODEL"] = model
 
     config = load_config(env_file=env_file, output_root=output_dir)
 

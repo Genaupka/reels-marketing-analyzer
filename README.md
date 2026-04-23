@@ -16,6 +16,8 @@ CLI-инструмент, который скачивает Instagram/Facebook R
    - **воспроизводимая формула** — готовый шот-скрипт с таймингом;
    - список улучшений;
    - 3-5 альтернативных хуков для A/B-тестов;
+   - **comment intelligence** — разбор топ-комментов: тональность, голос аудитории, повторяющиеся вопросы, возражения, идеи для follow-up видео (только при `--use-apify`);
+   - reactions breakdown для Facebook (like/love/haha/wow/sad/angry);
    - риски платформы.
 
 ## Установка
@@ -80,10 +82,12 @@ analyze-reel "https://www.instagram.com/reel/CxYz123/" \
 --output-dir PATH       корневая папка для результатов (default: ./output)
 --env-file PATH         путь к .env
 --use-apify             использовать Apify для IG/FB (нужен APIFY_TOKEN)
+                        также подтягивает топ-20 комментов + reactions breakdown
 --provider {openai,anthropic}
 --transcribe {openai,local}
+--model NAME            напр. gpt-4o-mini (~15x дешевле) или claude-3-5-haiku-latest
 --skip-transcription    пропустить Whisper
---skip-frames           пропустить кадровый анализ
+--skip-frames           пропустить кадровый анализ (-25% стоимости)
 --max-frames INT        сколько кадров сэмплировать (default: 8)
 ```
 

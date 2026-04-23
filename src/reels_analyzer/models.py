@@ -5,6 +5,31 @@ from __future__ import annotations
 from pydantic import BaseModel, Field
 
 
+class ReactionBreakdown(BaseModel):
+    """Facebook reactions split-out (like / love / haha / wow / sad / angry / care)."""
+
+    like: int | None = None
+    love: int | None = None
+    haha: int | None = None
+    wow: int | None = None
+    sad: int | None = None
+    angry: int | None = None
+    care: int | None = None
+
+    @property
+    def total(self) -> int | None:
+        values = [v for v in self.model_dump().values() if isinstance(v, int)]
+        return sum(values) if values else None
+
+
+class Comment(BaseModel):
+    author: str | None = None
+    text: str
+    like_count: int | None = None
+    reply_count: int | None = None
+    posted_at: str | None = None
+
+
 class ReelMetadata(BaseModel):
     """Metadata about the source reel/short."""
 
@@ -21,6 +46,8 @@ class ReelMetadata(BaseModel):
     like_count: int | None = None
     comment_count: int | None = None
     share_count: int | None = None
+    reactions: ReactionBreakdown | None = None
+    top_comments: list[Comment] = Field(default_factory=list)
     music_title: str | None = None
     music_author: str | None = None
     posted_at: str | None = None  # ISO-8601 if known
@@ -68,6 +95,7 @@ class AnalysisReport(BaseModel):
     formula: str  # reproducible template/scenario
     improvements: list[str]
     alternative_hooks: list[str]
+    comment_intelligence: dict | None = None
     risks: list[str] = Field(default_factory=list)
     raw_json: dict | None = None
 
