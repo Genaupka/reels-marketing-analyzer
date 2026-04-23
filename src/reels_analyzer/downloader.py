@@ -14,7 +14,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from .config import Config
-from .models import ReelMetadata
+from .models import Comment, ReactionBreakdown, ReelMetadata
 
 
 class DownloadError(RuntimeError):
@@ -171,6 +171,82 @@ def _download_file(url: str, dest: Path, timeout_s: int = 120) -> Path:
     return dest
 
 
+_REACTION_KEY_ALIASES = {
+    "like": ("like", "likes", "likeCount", "Like"),
+    "love": ("love", "loves", "loveCount", "Love"),
+    "haha": ("haha", "hahas", "Haha"),
+    "wow": ("wow", "wows", "Wow"),
+    "sad": ("sad", "sads", "Sad"),
+    "angry": ("angry", "angries", "Angry"),
+    "care": ("care", "cares", "Care"),
+}
+
+
+def _reactions_from_item(item: dict) -> ReactionBreakdown | None:
+    """Attempt to parse a reactions breakdown from a raw Apify Facebook item."""
+    raw = item.get("reactions") or item.get("reactionsBreakdown") or item.get("feedback", {}).get("reactions")
+    if not isinstance(raw, dict):
+        return None
+    parsed: dict[str, int | None] = {}
+    for field, aliases in _REACTION_KEY_ALIASES.items():
+        for key in aliases:
+            if key in raw and isinstance(raw[key], int):
+                parsed[field] = raw[key]
+                break
+    if not parsed:
+        return None
+    return ReactionBreakdown(**parsed)
+
+
+def _comment_from_item(raw: dict) -> Comment | None:
+    text = raw.get("text") or raw.get("content") or raw.get("commentText")
+    if not text:
+        return None
+    author = (
+        raw.get("author")
+        or raw.get("ownerUsername")
+        or (raw.get("owner") or {}).get("username")
+        or (raw.get("user") or {}).get("name")
+    )
+    like_count = (
+        raw.get("likesCount")
+        or raw.get("likes")
+        or raw.get("likeCount")
+        or (raw.get("feedback") or {}).get("reactionCount")
+    )
+    reply_count = raw.get("repliesCount") or raw.get("replyCount") or raw.get("commentsCount")
+    posted_at = raw.get("timestamp") or raw.get("time") or raw.get("publishedAt")
+    return Comment(
+        author=str(author) if author else None,
+        text=str(text).strip(),
+        like_count=int(like_count) if isinstance(like_count, (int, float)) else None,
+        reply_count=int(reply_count) if isinstance(reply_count, (int, float)) else None,
+        posted_at=str(posted_at) if posted_at else None,
+    )
+
+
+def _comments_from_item(item: dict, limit: int) -> list[Comment]:
+    """Some Apify actors return latestComments/topComments inline on the post item."""
+    raw = (
+        item.get("topComments")
+        or item.get("latestComments")
+        or item.get("comments")
+        or []
+    )
+    if not isinstance(raw, list):
+        return []
+    parsed: list[Comment] = []
+    for row in raw:
+        if not isinstance(row, dict):
+            continue
+        comment = _comment_from_item(row)
+        if comment:
+            parsed.append(comment)
+    # Sort by likes descending so "top" is actually top, then cap to limit.
+    parsed.sort(key=lambda c: c.like_count or 0, reverse=True)
+    return parsed[:limit]
+
+
 def _metadata_from_apify_instagram(item: dict, url: str) -> ReelMetadata:
     caption = item.get("caption") or item.get("text")
     return ReelMetadata(
@@ -186,6 +262,7 @@ def _metadata_from_apify_instagram(item: dict, url: str) -> ReelMetadata:
         view_count=item.get("videoViewCount") or item.get("videoPlayCount"),
         like_count=item.get("likesCount"),
         comment_count=item.get("commentsCount"),
+        top_comments=_comments_from_item(item, limit=20),
         music_title=(item.get("musicInfo") or {}).get("song_name"),
         music_author=(item.get("musicInfo") or {}).get("artist_name"),
         posted_at=item.get("timestamp"),
@@ -209,10 +286,55 @@ def _metadata_from_apify_facebook(item: dict, url: str) -> ReelMetadata:
         like_count=item.get("likesCount") or item.get("reactionsCount"),
         comment_count=item.get("commentsCount"),
         share_count=item.get("sharesCount"),
+        reactions=_reactions_from_item(item),
+        top_comments=_comments_from_item(item, limit=20),
         posted_at=item.get("time") or item.get("publishedAt"),
         thumbnail_url=item.get("thumbnail") or item.get("thumbnailUrl"),
         extra={"apify_actor": "facebook"},
     )
+
+
+def _fetch_top_comments_via_apify(
+    url: str, platform: str, config: Config, limit: int, target_dir: Path
+) -> list[Comment]:
+    """Run a separate Apify comment-scraper actor to pull top comments.
+
+    Returns [] on any failure — comments are a nice-to-have, not a blocker for the pipeline.
+    """
+    if not config.has_apify or limit <= 0:
+        return []
+    actor_id = (
+        config.apify_instagram_comment_actor if platform == "instagram"
+        else config.apify_facebook_comment_actor if platform == "facebook"
+        else None
+    )
+    if not actor_id:
+        return []
+    if platform == "instagram":
+        run_input = {"directUrls": [url], "resultsLimit": limit}
+    else:
+        run_input = {"startUrls": [{"url": url}], "resultsLimit": limit, "maxComments": limit}
+
+    try:
+        items = _apify_run_actor(config, actor_id, run_input, timeout_s=240)
+    except Exception:
+        return []
+
+    comments: list[Comment] = []
+    for row in items:
+        if not isinstance(row, dict):
+            continue
+        comment = _comment_from_item(row)
+        if comment:
+            comments.append(comment)
+    comments.sort(key=lambda c: c.like_count or 0, reverse=True)
+    comments = comments[:limit]
+    if comments:
+        (target_dir / "apify_comments.json").write_text(
+            json.dumps([c.model_dump() for c in comments], ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+    return comments
 
 
 def download_with_apify(url: str, target_dir: Path, config: Config) -> tuple[Path, ReelMetadata]:
@@ -251,6 +373,12 @@ def download_with_apify(url: str, target_dir: Path, config: Config) -> tuple[Pat
     (target_dir / "apify_item.json").write_text(
         json.dumps(item, ensure_ascii=False, default=str, indent=2), encoding="utf-8"
     )
+
+    # If the post actor didn't inline comments, try a dedicated comment scraper.
+    if not metadata.top_comments:
+        metadata.top_comments = _fetch_top_comments_via_apify(
+            url, platform, config, config.top_comments_limit, target_dir
+        )
     return video_path, metadata
 
 

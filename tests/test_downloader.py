@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 from reels_analyzer.downloader import (
+    _comment_from_item,
+    _comments_from_item,
     _extract_hashtags,
     _extract_mentions,
+    _reactions_from_item,
     _shortcode_from_url,
     detect_platform,
 )
@@ -59,3 +62,52 @@ def test_shortcode_tiktok():
 def test_shortcode_youtube():
     assert _shortcode_from_url("https://www.youtube.com/shorts/dQw4w9WgXcQ", "youtube") == "dQw4w9WgXcQ"
     assert _shortcode_from_url("https://youtu.be/dQw4w9WgXcQ", "youtube") == "dQw4w9WgXcQ"
+
+
+def test_comment_from_item_parses_fields():
+    raw = {"text": "nice one", "ownerUsername": "alice", "likesCount": 12, "timestamp": "2025-01-01"}
+    comment = _comment_from_item(raw)
+    assert comment is not None
+    assert comment.text == "nice one"
+    assert comment.author == "alice"
+    assert comment.like_count == 12
+    assert comment.posted_at == "2025-01-01"
+
+
+def test_comment_from_item_returns_none_without_text():
+    assert _comment_from_item({"author": "alice"}) is None
+
+
+def test_comments_from_item_sorted_by_likes_and_limited():
+    item = {
+        "latestComments": [
+            {"text": "low", "likesCount": 1},
+            {"text": "high", "likesCount": 100},
+            {"text": "mid", "likesCount": 10},
+        ],
+    }
+    comments = _comments_from_item(item, limit=2)
+    assert len(comments) == 2
+    assert comments[0].text == "high"
+    assert comments[1].text == "mid"
+
+
+def test_comments_from_item_handles_missing_or_bad_data():
+    assert _comments_from_item({}, limit=5) == []
+    assert _comments_from_item({"comments": "not a list"}, limit=5) == []
+    assert _comments_from_item({"comments": [{"noop": 1}]}, limit=5) == []
+
+
+def test_reactions_from_item_facebook_breakdown():
+    item = {"reactions": {"like": 100, "love": 20, "haha": 5, "unused": "no"}}
+    reactions = _reactions_from_item(item)
+    assert reactions is not None
+    assert reactions.like == 100
+    assert reactions.love == 20
+    assert reactions.haha == 5
+    assert reactions.total == 125
+
+
+def test_reactions_from_item_missing_returns_none():
+    assert _reactions_from_item({}) is None
+    assert _reactions_from_item({"reactions": "bad"}) is None

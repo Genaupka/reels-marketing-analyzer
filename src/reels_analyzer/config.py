@@ -21,6 +21,9 @@ class Config:
     apify_token: str | None
     apify_instagram_actor: str
     apify_facebook_actor: str
+    apify_instagram_comment_actor: str
+    apify_facebook_comment_actor: str
+    top_comments_limit: int
     output_root: Path
 
     @property
@@ -54,5 +57,12 @@ def load_config(env_file: str | os.PathLike[str] | None = None, output_root: Pat
         apify_token=os.getenv("APIFY_TOKEN") or None,
         apify_instagram_actor=os.getenv("APIFY_INSTAGRAM_ACTOR", "apify/instagram-reel-scraper"),
         apify_facebook_actor=os.getenv("APIFY_FACEBOOK_ACTOR", "apify/facebook-video-scraper"),
+        apify_instagram_comment_actor=os.getenv(
+            "APIFY_INSTAGRAM_COMMENT_ACTOR", "apify/instagram-comment-scraper"
+        ),
+        apify_facebook_comment_actor=os.getenv(
+            "APIFY_FACEBOOK_COMMENT_ACTOR", "apify/facebook-comments-scraper"
+        ),
+        top_comments_limit=int(os.getenv("TOP_COMMENTS_LIMIT", "20")),
         output_root=Path(output_root) if output_root else Path("output"),
     )

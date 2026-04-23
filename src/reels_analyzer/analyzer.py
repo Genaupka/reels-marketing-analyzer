@@ -56,10 +56,19 @@ You MUST respond with a single JSON object and no prose around it. Use this sche
   "alternative_hooks": [
     "3-5 alternative opening lines the creator could A/B test, each <= 12 words"
   ],
+  "comment_intelligence": {
+    "sentiment": "overall sentiment of the comments (positive / mixed / negative) with 1 sentence of evidence",
+    "audience_voice": "what the comments reveal about who is actually watching and what they care about",
+    "recurring_questions": ["questions viewers keep asking — each is a direct content-idea for a follow-up"],
+    "objections": ["objections, doubts, or pushback that came up in the comments"],
+    "content_ideas": ["2-4 concrete follow-up video ideas derived from the comment section"]
+  },
   "risks": [
     "Potential platform or audience risks (ban-worthy content, misleading claims, etc.) — empty list if none"
   ]
 }
+
+If the comments section is empty, set "comment_intelligence" to null rather than inventing data.
 
 Ground every claim in evidence from the transcript, metadata, or frames. Never invent metrics.
 If information is missing, say so in that field rather than guessing. Write in the same language
@@ -96,6 +105,35 @@ def _build_user_payload(
     else:
         parts.append("(no speech detected or transcript empty)")
     parts.extend(["", "## Full text", transcript.text or "(empty)"])
+
+    if metadata.top_comments:
+        parts.extend(
+            [
+                "",
+                "# Top comments (most-liked first)",
+                "Use these as evidence for the comment_intelligence section — they are the audience's own words.",
+            ]
+        )
+        for idx, c in enumerate(metadata.top_comments, start=1):
+            likes = c.like_count if c.like_count is not None else "?"
+            author = c.author or "anon"
+            text = c.text.replace("\n", " ").strip()
+            parts.append(f"{idx:>2}. [@{author} · {likes} likes] {text}")
+
+    if metadata.reactions and metadata.reactions.total:
+        parts.extend(
+            [
+                "",
+                "# Facebook reactions breakdown",
+                f"Total: {metadata.reactions.total}",
+            ]
+        )
+        parts.extend(
+            f"- {k}: {v}"
+            for k, v in metadata.reactions.model_dump().items()
+            if isinstance(v, int)
+        )
+
     if frames:
         parts.extend(
             [
@@ -220,6 +258,7 @@ def _coerce_report(data: dict) -> AnalysisReport:
             formula=data.get("formula", ""),
             improvements=list(data.get("improvements") or []),
             alternative_hooks=list(data.get("alternative_hooks") or []),
+            comment_intelligence=data.get("comment_intelligence") or None,
             risks=list(data.get("risks") or []),
             raw_json=data,
         )
